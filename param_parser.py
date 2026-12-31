@@ -9,7 +9,7 @@ def parameter_parser():
 
     # Dataset paths
     parser.add_argument('--data_train', type=str, default='data/NYC/NYC_train.csv')
-    parser.add_argument('--data_val', type=str, default='data/NYC/NYC_test.csv')
+    parser.add_argument('--data_val', type=str, default='data/NYC/NYC_val.csv')
     parser.add_argument('--data_test', type=str, default='data/NYC/NYC_test.csv')
     parser.add_argument('--data_node_feats', type=str, default='data/NYC/graph_X.csv')
     parser.add_argument('--data_adj_mtx', type=str, default='data/NYC/graph_A.csv')
