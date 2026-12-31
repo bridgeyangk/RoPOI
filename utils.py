@@ -1,7 +1,7 @@
 import numpy as np
 
 
-def top_k_acc_last_timestep(y_true_seq, y_pred_seq, k):
+def recall_last_timestep(y_true_seq, y_pred_seq, k):
     y_true = y_true_seq[-1]
     y_pred = y_pred_seq[-1]
     top_k_rec = y_pred.argsort()[-k:][::-1]
