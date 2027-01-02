@@ -32,10 +32,10 @@ def parameter_parser():
     parser.add_argument('--gcn_nhid', type=list, default=[32, 64])
     parser.add_argument('--gcn_dropout', type=float, default=0.7)
     parser.add_argument('--multimodal_dropout', type=float, default=0.5)
-    parser.add_argument('--transformer_nhead', type=int, default=2)
+    parser.add_argument('--transformer_nhead', type=int, default=4)
     parser.add_argument('--transformer_nhid', type=int, default=1024)
-    parser.add_argument('--transformer_nlayers', type=int, default=2)
-    parser.add_argument('--transformer_dropout', type=float, default=0.5)
+    parser.add_argument('--transformer_nlayers', type=int, default=3)
+    parser.add_argument('--transformer_dropout', type=float, default=0.3)
 
     # Training
     parser.add_argument('--batch', type=int, default=128)
@@ -43,14 +43,14 @@ def parameter_parser():
     parser.add_argument('--lr', type=float, default=0.0005)
     parser.add_argument('--lr_scheduler_factor', type=float, default=0.1)
     parser.add_argument('--weight_decay', type=float, default=1e-3)
-    parser.add_argument('--patience', type=int, default=8)
+    parser.add_argument('--patience', type=int, default=15)
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--device', type=str, default=device)
 
     # Loss weights
     parser.add_argument('--loss_weight_poi', type=float, default=1.0)
     parser.add_argument('--loss_weight_time', type=float, default=0.2)
-    parser.add_argument('--loss_weight_cat', type=float, default=0.2)
+    parser.add_argument('--loss_weight_geo', type=float, default=0.2)
     parser.add_argument('--loss_weight_disen', type=float, default=0.01)
 
 
@@ -65,5 +65,15 @@ def parameter_parser():
                         help='Only run test evaluation (no training)')
     parser.add_argument('--checkpoint', type=str, default='',
                         help='Path to checkpoint file for test_only or resume training')
+
+    # Ablation flags
+    parser.add_argument('--wo_disentangle',   action='store_true', default=False,
+                        help='Ablation: remove the entire DisenModule loss')
+    parser.add_argument('--wo_infonce',       action='store_true', default=False,
+                        help='Ablation: remove InfoNCE loss from DisenModule')
+    parser.add_argument('--wo_regularization', action='store_true', default=False,
+                        help='Ablation: remove KL regularization from DisenModule')
+    parser.add_argument('--wo_recon',         action='store_true', default=False,
+                        help='Ablation: remove reconstruction loss from DisenModule')
 
     return parser.parse_args()
