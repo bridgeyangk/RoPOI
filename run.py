@@ -20,10 +20,15 @@ from param_parser import parameter_parser
 
 args = parameter_parser()
 
-# Setup logging with timestamp
+# Setup logging with timestamp + ablation tag to avoid filename collision
 timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-log_file = f"RoPOI_{timestamp}.log"
-checkpoint_path = f'RoPOI_best_{timestamp}.pth'
+ablation_tag = ''
+if args.wo_disentangle:   ablation_tag = '_wo_disentangle'
+elif args.wo_infonce:     ablation_tag = '_wo_infonce'
+elif args.wo_regularization: ablation_tag = '_wo_regularization'
+elif args.wo_recon:       ablation_tag = '_wo_recon'
+log_file = f"RoPOI_{timestamp}{ablation_tag}.log"
+checkpoint_path = f'RoPOI_best_{timestamp}{ablation_tag}.pth'
 
 logging.basicConfig(
     level=logging.INFO,
@@ -286,7 +291,7 @@ lr_scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
 
 # Loss functions
 criterion_poi = nn.CrossEntropyLoss(ignore_index=-1)
-criterion_cat = nn.CrossEntropyLoss(ignore_index=-1)
+criterion_geo = nn.CrossEntropyLoss(ignore_index=-1)
 criterion_time = nn.CrossEntropyLoss(ignore_index=-1)
 
 # Prepare indices for embedding lookup
@@ -360,7 +365,7 @@ if args.checkpoint:
         if 'disen_module' in checkpoint:
             disen_module.load_state_dict(checkpoint['disen_module'])
         logging.info(f"Checkpoint loaded (epoch={checkpoint.get('epoch', '?')}, "
-                     f"val_recall5={checkpoint.get('val_recall5', '?')})")
+                     f"val_recall10={checkpoint.get('val_recall10', checkpoint.get('val_recall5', '?'))})")
 
 best_val_acc = 0
 best_epoch = 0
@@ -423,10 +428,17 @@ for epoch in range(0 if args.test_only else args.epochs):
         y_pred_poi, y_pred_time, y_pred_geo = seq_model(x, src_mask, src_key_padding_mask)
 
         # Loss
+        disen_loss = 0.0 if args.wo_disentangle else \
+            args.loss_weight_disen * disen_module(
+                x.mean(dim=1),
+                wo_infonce=args.wo_infonce,
+                wo_regularization=args.wo_regularization,
+                wo_recon=args.wo_recon,
+            )
         loss = args.loss_weight_poi * criterion_poi(y_pred_poi.transpose(1, 2), y_poi) + \
                args.loss_weight_time * criterion_time(y_pred_time.transpose(1, 2), y_time) + \
-               args.loss_weight_cat * criterion_geo(y_pred_cat.transpose(1, 2), y_cat) + \
-               args.loss_weight_disen * disen_module(x.mean(dim=1))
+               args.loss_weight_geo * criterion_geo(y_pred_geo.transpose(1, 2), y_geo) + \
+               disen_loss
 
         if args.missing_modal and gen_module is not None:
             z_g = x.mean(dim=1)
@@ -516,11 +528,11 @@ for epoch in range(0 if args.test_only else args.epochs):
         f"NDCG@20:{val_n20:.4f}"
     )
 
-    lr_scheduler.step(avg_train_loss)
+    lr_scheduler.step(val_loss)
 
-    # Save best model
-    if val_r5 > best_val_acc:
-        best_val_acc = val_r5
+    # Save best model (selection criterion aligned with target metric: Recall@10)
+    if val_r10 > best_val_acc:
+        best_val_acc = val_r10
         best_epoch = epoch
         torch.save({
             'poi_embed': poi_embed_model.state_dict(),
@@ -530,12 +542,13 @@ for epoch in range(0 if args.test_only else args.epochs):
             'fuse_embed': embed_fuse_model.state_dict(),
             'seq_model': seq_model.state_dict(),
             'disen_module': disen_module.state_dict(),
+            'gen_module': gen_module.state_dict() if gen_module is not None else None,
             'epoch': epoch,
-            'val_recall5': best_val_acc,
+            'val_recall10': best_val_acc,
         }, checkpoint_path)
-        logging.info(f"  Best model saved — Recall@5={best_val_acc:.4f}")
+        logging.info(f"  Best model saved — Recall@10={best_val_acc:.4f}")
 
-logging.info(f"\nTraining completed. Best epoch: {best_epoch+1}, Best Val Recall@5: {best_val_acc:.4f}")
+logging.info(f"\nTraining completed. Best epoch: {best_epoch+1}, Best Val Recall@10: {best_val_acc:.4f}")
 
 logging.info("Loading best checkpoint for test evaluation...")
 if os.path.exists(checkpoint_path):
