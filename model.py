@@ -230,21 +230,12 @@ class ModalGenModule(nn.Module):
 
     def forward(self, z_g, img_feat, rev_feat, meta_feat,
                 missing_img, missing_rev, missing_meta):
-        """
-        Args:
-            z_g: [N, embed_dim] general embedding from DisenModule
-            *_feat: [N, modal_dim] raw modal features (mean-filled for missing)
-            missing_*: BoolTensor [N] True where that modality is missing
-        Returns:
-            scalar loss
-        """
+        """Training forward — returns scalar loss."""
         img_e  = self.img_proj(img_feat)
         rev_e  = self.rev_proj(rev_feat)
         meta_e = self.meta_proj(meta_feat)
 
-        # Generation loss on non-missing items
         loss = torch.tensor(0.0, device=z_g.device)
-
         valid_img  = ~missing_img
         valid_rev  = ~missing_rev
         valid_meta = ~missing_meta
@@ -252,7 +243,6 @@ class ModalGenModule(nn.Module):
         if valid_img.any():
             img_gen = self.dec_img(self.gen_img(z_g[valid_img]))
             loss += F.mse_loss(img_gen, img_feat[valid_img].detach())
-            # Generation consistency in projected space
             loss += F.mse_loss(self.gen_img(z_g[valid_img]), img_e[valid_img].detach())
 
         if valid_rev.any():
@@ -266,6 +256,31 @@ class ModalGenModule(nn.Module):
             loss += F.mse_loss(self.gen_meta(z_g[valid_meta]), meta_e[valid_meta].detach())
 
         return loss
+
+    def infer_correction(self, z_g, missing_modalities):
+        """Inference-only: generate a residual correction in embed_dim space.
+
+        For each modality in missing_modalities, generate what that modality's
+        projected representation should look like, then sum contributions.
+        This correction can be added to the fused sequence embedding of a
+        missing POI to recover lost modal information.
+
+        Args:
+            z_g             : [B, embed_dim]  general repr from DisenModule
+            missing_modalities: list of str, subset of {'img','rev','meta'}
+
+        Returns:
+            correction: [B, embed_dim]  summed generated representations
+        """
+        correction = torch.zeros_like(z_g)
+        for m in missing_modalities:
+            if m == 'img':
+                correction = correction + self.gen_img(z_g)
+            elif m == 'rev':
+                correction = correction + self.gen_rev(z_g)
+            elif m == 'meta':
+                correction = correction + self.gen_meta(z_g)
+        return correction
 
 
 class DisenModule(nn.Module):
@@ -296,7 +311,7 @@ class DisenModule(nn.Module):
         eps = torch.randn_like(std)
         return mu + eps * std
 
-    def forward(self, x):
+    def forward(self, x, wo_infonce=False, wo_regularization=False, wo_recon=False):
         stacked = torch.stack([x, x], dim=1)
         g_feat, _ = self.general_attn(stacked, stacked, stacked)
         g_feat = self.layer_norm(self.general_proj(g_feat.mean(dim=1)))
@@ -311,7 +326,6 @@ class DisenModule(nn.Module):
         kl_s = -0.5 * (1 + logvar_s - mu_s.pow(2) - logvar_s.exp()).sum(dim=-1).mean()
         l_kl = kl_g + kl_s
 
-
         z_g_norm = F.normalize(z_g, dim=-1)
         z_s_norm = F.normalize(z_s, dim=-1)
         logits = torch.mm(z_g_norm, z_s_norm.t()) / self.temperature
@@ -321,4 +335,21 @@ class DisenModule(nn.Module):
         x_recon = self.decoder(torch.cat([z_g, z_s], dim=-1))
         l_recon = F.mse_loss(x_recon, x.detach())
 
-        return 0.01*l_kl + l_infonce + l_recon
+        loss = torch.tensor(0.0, device=x.device)
+        if not wo_regularization:
+            loss = loss + 0.01 * l_kl
+        if not wo_infonce:
+            loss = loss + l_infonce
+        if not wo_recon:
+            loss = loss + l_recon
+        return loss
+
+    def get_z_g(self, x):
+        """Inference-only: extract z_g without reparameterisation noise.
+        x: [B, embed_dim]  — typically x.mean(dim=1) over the sequence.
+        Returns z_g [B, embed_dim].
+        """
+        stacked = torch.stack([x, x], dim=1)
+        g_feat, _ = self.general_attn(stacked, stacked, stacked)
+        g_feat = self.layer_norm(self.general_proj(g_feat.mean(dim=1)))
+        return self.mu_general(g_feat)  # deterministic, no noise
